@@ -29,6 +29,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   const isLoadingRef = useRef(false) // Track if loading is in progress
   const initializedRef = useRef(false) // Track if initialization has happened
   const preloadTimeoutRef = useRef(null) // Track preload timeout
+  const isUnmountingRef = useRef(false) // Track if component is unmounting
 
   // Camera configuration
   const cameras = useMemo(() => ({
@@ -40,6 +41,20 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
 
   // Get current video group
   const currentGroup = videoGroups[currentGroupIndex]
+  
+  // Format timestamp function
+  const formatTimestamp = useCallback((timestamp) => {
+    if (!timestamp) return ''
+    
+    // Parse timestamp like "2024-12-09_07-23-07" or "2024-12-09_07-23-07-front"
+    const match = timestamp.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/)
+    if (match) {
+      const [, year, month, day, hour, minute, second] = match
+      return `${month}/${day}/${year} ${hour}:${minute}:${second}`
+    }
+    
+    return timestamp // Return original if parsing fails
+  }, [])
   
   // Progressive loading function
   const loadNextBatch = useCallback(async () => {
@@ -56,21 +71,10 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             // Store file reference
             fileRefsRef.current[groupKey] = videoData.file
             
-            const reader = new FileReader()
-            reader.onload = () => {
-              try {
-                const blob = new Blob([reader.result], { type: videoData.file.type })
-                blobRefsRef.current[groupKey] = blob
-                videoUrlsRef.current[groupKey] = URL.createObjectURL(blob)
-                resolve()
-              } catch (error) {
-                reject(error)
-              }
-            }
-            reader.onerror = () => {
-              reject(reader.error)
-            }
-            reader.readAsArrayBuffer(videoData.file)
+            // Create blob URL directly from the file
+            const url = URL.createObjectURL(videoData.file)
+            videoUrlsRef.current[groupKey] = url
+            resolve()
           } else {
             reject(new Error('Invalid file object'))
           }
@@ -112,12 +116,17 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   // Preload next group function
   const preloadNextGroup = useCallback(async () => {
     const nextIndex = currentGroupIndex + 1
+    console.log('preloadNextGroup called for nextIndex:', nextIndex)
+    
     if (nextIndex >= videoGroups.length) {
+      console.log('No next group to preload')
       setNextGroupPreloaded(true)
       return
     }
 
     const nextGroup = videoGroups[nextIndex]
+    console.log('Preloading group:', nextIndex, 'with', Object.keys(nextGroup.videos).length, 'videos')
+    
     const preloadPromises = []
 
     Object.entries(nextGroup.videos).forEach(([cameraType, videoData]) => {
@@ -125,47 +134,48 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       
       // Only preload if not already loaded
       if (!videoUrlsRef.current[groupKey] && videoData.file) {
+        console.log('Preloading video for', groupKey)
         const promise = new Promise((resolve, reject) => {
           try {
             fileRefsRef.current[groupKey] = videoData.file
             
-            const reader = new FileReader()
-            reader.onload = () => {
-              try {
-                const blob = new Blob([reader.result], { type: videoData.file.type })
-                blobRefsRef.current[groupKey] = blob
-                videoUrlsRef.current[groupKey] = URL.createObjectURL(blob)
-                resolve()
-              } catch (error) {
-                reject(error)
-              }
-            }
-            reader.onerror = () => reject(reader.error)
-            reader.readAsArrayBuffer(videoData.file)
+            // Create blob URL directly from the file
+            const url = URL.createObjectURL(videoData.file)
+            videoUrlsRef.current[groupKey] = url
+            console.log('Preloaded URL for', groupKey, ':', url)
+            resolve()
           } catch (error) {
+            console.error('Failed to preload', groupKey, ':', error)
             reject(error)
           }
         })
         preloadPromises.push(promise)
+      } else {
+        console.log('Video already preloaded for', groupKey)
       }
     })
 
     if (preloadPromises.length > 0) {
       try {
         await Promise.all(preloadPromises)
+        console.log('All preload promises completed successfully')
         setNextGroupPreloaded(true)
       } catch (error) {
+        console.error('Preload error:', error)
         // Handle preload errors silently
         setNextGroupPreloaded(true)
       }
     } else {
+      console.log('No videos to preload, all already loaded')
       setNextGroupPreloaded(true)
     }
   }, [currentGroupIndex, videoGroups])
 
   // Initialize loading queue and start progressive loading
   useEffect(() => {
+    console.log('Initialization effect running for group', currentGroupIndex)
     if (initializedRef.current) {
+      console.log('Already initialized, skipping')
       return
     }
     
@@ -177,16 +187,8 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     setLoadingProgress({ loaded: 0, total: 0 })
     setNextGroupPreloaded(false)
     
-    // Clear existing URLs for first group to ensure proper loading
-    if (videoGroups.length > 0) {
-      Object.keys(videoGroups[0].videos).forEach(cameraType => {
-        const groupKey = `0-${cameraType}`
-        if (videoUrlsRef.current[groupKey]) {
-          URL.revokeObjectURL(videoUrlsRef.current[groupKey])
-          delete videoUrlsRef.current[groupKey]
-        }
-      })
-    }
+    // Don't clear URLs during initialization - let them persist
+    // This prevents premature URL revocation
     
     // Build loading queue for current group only
     const queue = []
@@ -226,7 +228,9 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     if (preloadTimeoutRef.current) {
       clearTimeout(preloadTimeoutRef.current)
     }
+    console.log('Setting preload timeout for group', currentGroupIndex)
     preloadTimeoutRef.current = setTimeout(() => {
+      console.log('Preload timeout triggered for group', currentGroupIndex)
       preloadNextGroup()
     }, 2000) // Start preloading after 2 seconds
   }, [videoGroups, currentGroupIndex, loadNextBatch, preloadNextGroup])
@@ -245,11 +249,12 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         const file = fileRefsRef.current[groupKey] || videoData.file
         if (file && file instanceof File) {
           try {
+            // Use the file directly instead of creating a new blob
             url = URL.createObjectURL(file)
             videoUrlsRef.current[groupKey] = url
             fileRefsRef.current[groupKey] = file // Store reference
           } catch (error) {
-            // Handle error silently
+            console.warn('Failed to create blob URL for camera:', cameraType, error)
           }
         }
       }
@@ -259,6 +264,9 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
           ...videoData,
           url: url
         }
+        console.log('currentVideos: Using URL for', cameraType, ':', url)
+      } else {
+        console.warn('currentVideos: No URL available for', cameraType)
       }
     })
     
@@ -267,6 +275,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
 
   // Handle group change with smooth transition
   const changeGroup = useCallback((newIndex) => {
+    console.log('changeGroup called with newIndex:', newIndex, 'currentIndex:', currentGroupIndex)
     if (newIndex >= 0 && newIndex < videoGroups.length) {
       // Clear any pending timeouts
       if (autoAdvanceTimeoutRef.current) {
@@ -282,34 +291,74 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       setDuration(0)
       setVideosLoaded(0) // Reset loaded count for new group
       setUrlsReady(false) // Reset URLs ready state
-      setNextGroupPreloaded(false) // Reset preload state
-      initializedRef.current = false // Reset initialization flag
+      // Don't reset preload state here - check it below
+      // Don't reset initialization flag to prevent URL clearing
       endedVideosRef.current.clear()
       masterVideoRef.current = null
       
-      // Check if the new group is already preloaded
+      // Force URL creation for the new group first
       const newGroup = videoGroups[newIndex]
       if (newGroup) {
-        const allPreloaded = Object.keys(newGroup.videos).every(cameraType => {
+        // Create URLs for the new group immediately
+        Object.entries(newGroup.videos).forEach(([cameraType, videoData]) => {
           const groupKey = `${newIndex}-${cameraType}`
-          return videoUrlsRef.current[groupKey]
+          if (!videoUrlsRef.current[groupKey]) {
+            const file = fileRefsRef.current[groupKey] || videoData.file
+            if (file && file instanceof File) {
+              try {
+                const url = URL.createObjectURL(file)
+                videoUrlsRef.current[groupKey] = url
+                fileRefsRef.current[groupKey] = file
+                console.log('Created URL for', groupKey, ':', url)
+              } catch (error) {
+                console.warn('Failed to create blob URL for camera:', cameraType, error)
+              }
+            }
+          }
         })
         
+        // Now check if the new group is already preloaded
+        const allPreloaded = Object.keys(newGroup.videos).every(cameraType => {
+          const groupKey = `${newIndex}-${cameraType}`
+          const hasUrl = videoUrlsRef.current[groupKey]
+          console.log('Checking preload for', groupKey, ':', hasUrl ? 'YES' : 'NO')
+          return hasUrl
+        })
+        
+        console.log('Group', newIndex, 'preload status:', allPreloaded ? 'fully preloaded' : 'not preloaded')
+        
         if (allPreloaded) {
+          console.log('Group is preloaded, setting URLs ready')
           setUrlsReady(true)
           setNextGroupPreloaded(true)
+          // Hide transition overlay after a short delay to show smooth transition
+          setTimeout(() => {
+            setTransitioning(false)
+          }, 200) // Reduced from 500ms
+        } else {
+          console.log('Group is not preloaded, will load videos')
+          // Hide transition overlay after videos are loaded
+          setTimeout(() => {
+            setTransitioning(false)
+          }, 300) // Reduced from 1000ms
         }
+      } else {
+        console.log('No group found for index', newIndex)
+        // Hide transition overlay if no group found
+        setTimeout(() => {
+          setTransitioning(false)
+        }, 200) // Reduced from 500ms
       }
       
       // Start preloading next group
       if (preloadTimeoutRef.current) {
         clearTimeout(preloadTimeoutRef.current)
       }
+      console.log('Setting preload timeout in changeGroup for next group')
       preloadTimeoutRef.current = setTimeout(() => {
+        console.log('Preload timeout triggered in changeGroup')
         preloadNextGroup()
       }, 1000)
-      
-      setTransitioning(false)
     }
   }, [videoGroups, currentGroupIndex, preloadNextGroup])
 
@@ -332,6 +381,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
               video.readyState >= 2 // HAVE_CURRENT_DATA
             )
             
+            // Start playing if all available videos are ready
             if (readyVideos.length === videoElements.length) {
               setIsPlaying(true)
               endedVideosRef.current.clear()
@@ -378,6 +428,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
               video.readyState >= 2
             )
             
+            // Start playing if all available videos are ready
             if (readyVideos.length === videoElements.length) {
               setIsPlaying(true)
               endedVideosRef.current.clear()
@@ -400,14 +451,14 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
                 const successCount = results.filter(Boolean).length
               })
             } else {
-              setTimeout(checkVideosReady, 500)
+              setTimeout(checkVideosReady, 100) // Reduced from 500ms
             }
           } else {
-            setTimeout(checkVideosReady, 500)
+            setTimeout(checkVideosReady, 100) // Reduced from 500ms
           }
         }
         
-        setTimeout(checkVideosReady, 1000)
+        setTimeout(checkVideosReady, 200) // Reduced from 1000ms
       }
     } else {
       // Reached the end of all groups
@@ -467,6 +518,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         Promise.all(playPromises).then(results => {
           const successCount = results.filter(Boolean).length
           
+          // Start playing if at least one video successfully started
           if (successCount > 0) {
             setIsPlaying(true)
           }
@@ -531,9 +583,13 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       const newCount = prev + 1
       const expectedVideos = Object.keys(currentVideos).length
       
-      // If all videos are loaded, mark URLs as ready
+      // Mark URLs as ready if all available videos are loaded
       if (newCount === expectedVideos) {
         setUrlsReady(true)
+        // Hide transition overlay when all videos are loaded
+        setTimeout(() => {
+          setTransitioning(false)
+        }, 100) // Reduced from 200ms
       }
       
       return newCount
@@ -544,68 +600,59 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   const handleVideoEnded = useCallback((videoElement) => {
     endedVideosRef.current.add(videoElement)
     
-    const videoElements = document.querySelectorAll('video')
-    
-    if (endedVideosRef.current.size === videoElements.length) {
-      // Clear any existing auto-advance timeout
-      if (autoAdvanceTimeoutRef.current) {
-        clearTimeout(autoAdvanceTimeoutRef.current)
-      }
-      
-      // Auto-advance to next group after a short delay
-      if (currentGroupIndex < videoGroups.length - 1) {
-        setIsAutoAdvancing(true)
-        // Shorter delay if next group is preloaded
-        const delay = nextGroupPreloaded ? 300 : 1000
-        autoAdvanceTimeoutRef.current = setTimeout(() => {
-          setIsAutoAdvancing(false)
-          handleGroupEnded()
-        }, delay)
-      } else {
-        setIsPlaying(false)
-        endedVideosRef.current.clear()
-        masterVideoRef.current = null
-      }
+    // Auto-advance to next group when ANY video ends (not all videos)
+    // Clear any existing auto-advance timeout
+    if (autoAdvanceTimeoutRef.current) {
+      clearTimeout(autoAdvanceTimeoutRef.current)
     }
-  }, [currentGroupIndex, videoGroups.length, handleGroupEnded])
+    
+    // Auto-advance to next group after a short delay
+    if (currentGroupIndex < videoGroups.length - 1) {
+      setIsAutoAdvancing(true)
+      // Shorter delay if next group is preloaded
+      const delay = nextGroupPreloaded ? 300 : 1000
+      autoAdvanceTimeoutRef.current = setTimeout(() => {
+        setIsAutoAdvancing(false)
+        handleGroupEnded()
+      }, delay)
+    } else {
+      setIsPlaying(false)
+      endedVideosRef.current.clear()
+      masterVideoRef.current = null
+    }
+  }, [currentGroupIndex, videoGroups.length, handleGroupEnded, nextGroupPreloaded])
 
   // Handle video error
   const handleVideoError = useCallback((videoElement, cameraType) => {
-    // Try to get the original file from the video groups
-    const groupKey = `${currentGroupIndex}-${cameraType}`
-    const originalGroup = videoGroups[currentGroupIndex]
-    const originalVideoData = originalGroup?.videos[cameraType]
+    console.warn('Video error for camera:', cameraType, videoElement.error)
     
-    // Try to get the file from the original source
-    const file = originalVideoData?.file || fileRefsRef.current[groupKey]
-    
-    if (file && file instanceof File) {
-      try {
-        // Revoke the old URL if it exists
-        if (videoUrlsRef.current[groupKey]) {
-          URL.revokeObjectURL(videoUrlsRef.current[groupKey])
-        }
-        
-        // Create a new blob URL
-        const newUrl = URL.createObjectURL(file)
-        videoUrlsRef.current[groupKey] = newUrl
-        
-        // Test the new URL immediately
-        fetch(newUrl)
-          .then(response => {
-            if (!response.ok) {
-              // Handle error silently
+    // Only retry if the error is a network error (blob URL not found)
+    if (videoElement.error && videoElement.error.code === 4) { // MEDIA_ELEMENT_ERROR_NETWORK
+      // Try to get the original file from the video groups
+      const groupKey = `${currentGroupIndex}-${cameraType}`
+      const originalGroup = videoGroups[currentGroupIndex]
+      const originalVideoData = originalGroup?.videos[cameraType]
+      
+      // Try to get the file from the original source
+      const file = originalVideoData?.file || fileRefsRef.current[groupKey]
+      
+              if (file && file instanceof File) {
+          try {
+            // Revoke the old URL if it exists
+            if (videoUrlsRef.current[groupKey]) {
+              URL.revokeObjectURL(videoUrlsRef.current[groupKey])
             }
-          })
-          .catch(error => {
-            // Handle error silently
-          })
-        
-        // Force a re-render by updating the videos
-        setVideosLoaded(prev => prev) // Trigger re-render
-      } catch (error) {
-        // Handle error silently
-      }
+            
+            // Create a new blob URL directly from the file
+            const newUrl = URL.createObjectURL(file)
+            videoUrlsRef.current[groupKey] = newUrl
+            
+            // Force a re-render by updating the videos
+            setVideosLoaded(prev => prev) // Trigger re-render
+          } catch (error) {
+            console.error('Failed to recreate blob URL for camera:', cameraType, error)
+          }
+        }
     }
   }, [currentGroupIndex, videoGroups])
 
@@ -629,8 +676,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       setIsAutoAdvancing(false)
       setIsPlaying(false) // Stop playback when manually navigating
       
-      // Reset initialization flag to allow loading for new group
-      initializedRef.current = false
+      // Don't reset initialization flag to prevent URL clearing
       changeGroup(currentGroupIndex - 1)
     }
   }, [currentGroupIndex, changeGroup])
@@ -645,19 +691,17 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       setIsAutoAdvancing(false)
       setIsPlaying(false) // Stop playback when manually navigating
       
-      // Reset initialization flag to allow loading for new group
-      initializedRef.current = false
+      // Don't reset initialization flag to prevent URL clearing
       changeGroup(currentGroupIndex + 1)
     }
   }, [currentGroupIndex, videoGroups.length, changeGroup])
 
-  // Cleanup on unmount
+  // Cleanup on unmount - disabled for now to prevent premature URL revocation
   useEffect(() => {
     return () => {
-      // Clean up all blob URLs
-      Object.values(videoUrlsRef.current).forEach(url => {
-        URL.revokeObjectURL(url)
-      })
+      console.log('Component unmounting - skipping URL cleanup to prevent errors')
+      
+      // Only clean up timeouts, not URLs
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current)
       }
@@ -677,7 +721,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     if (hasVideos && videosLoaded === 0) {
       const expectedVideos = Object.keys(currentVideos).length
       
-      // Fallback: if videos don't load within 3 seconds, consider them loaded
+      // Fallback: if videos don't load within 3 seconds, consider all expected videos loaded
       const fallbackTimer = setTimeout(() => {
         if (videosLoaded === 0) {
           setVideosLoaded(expectedVideos)
@@ -710,8 +754,8 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   return (
     <div className="continuous-player">
       <div className="header">
-        <h1>Tesla Video Viewer - Continuous Playback</h1>
-        <p>Playing {videoGroups.length} video groups in sequence</p>
+        <h1>Tesla Video Viewer - Folder Playback</h1>
+        <p>Playing {currentGroupIndex + 1} of {videoGroups.length} videos</p>
         {isAutoAdvancing && (
           <div style={{ 
             background: nextGroupPreloaded ? 'rgba(76, 205, 196, 0.1)' : 'rgba(255, 107, 107, 0.1)', 
@@ -735,24 +779,13 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             ← Previous Group
           </button>
           <span className="group-info">
-            Group {currentGroupIndex + 1} of {videoGroups.length}: {currentGroup?.timestamp}
+            {formatTimestamp(currentGroup?.timestamp)}
             {isAutoAdvancing && (
               <span style={{ marginLeft: '10px', color: '#ff6b6b' }}>
                 Auto-advancing...
               </span>
             )}
-            {nextGroupPreloaded && currentGroupIndex < videoGroups.length - 1 && (
-              <span style={{ marginLeft: '10px', color: '#4ecdc4' }}>
-                ✓ Next group preloaded
-              </span>
-            )}
-            {!nextGroupPreloaded && currentGroupIndex < videoGroups.length - 1 && (
-              <span style={{ marginLeft: '10px', color: '#ffa726' }}>
-                ⏳ Preloading next group...
-              </span>
-            )}
-            <br />
-            <small>Videos: {videosLoaded}/{Object.keys(currentVideos).length} loaded</small>
+
           </span>
           <button 
             onClick={goToNextGroup}
@@ -765,7 +798,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             onClick={onBackToFileInput}
             className="back-button"
           >
-            ← Back to File Selection
+            ← Back to Selection
           </button>
         </div>
       </div>
@@ -773,7 +806,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       {!hasVideos && (
         <div className="no-files">
           <h3>No video files in current group</h3>
-          <p>Group {currentGroupIndex + 1} doesn't contain any valid video files.</p>
+          <p>Group {currentGroupIndex + 1} of {videoGroups.length} ({formatTimestamp(currentGroup?.timestamp)}) doesn't contain any valid video files.</p>
         </div>
       )}
 

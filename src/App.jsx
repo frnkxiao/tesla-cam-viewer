@@ -14,7 +14,7 @@ function App() {
   const [duration, setDuration] = useState(0)
   const [isLoading, setIsLoading] = useState(false)
   const [videosLoaded, setVideosLoaded] = useState(0)
-  const [mode, setMode] = useState('file') // 'file' or 'continuous'
+  const [mode, setMode] = useState('continuous') // 'file' or 'continuous'
   const videoRefs = useRef({})
   const syncTimeoutRef = useRef(null)
   const lastTimeUpdateRef = useRef(0)
@@ -261,7 +261,7 @@ function App() {
 
   // Handle back to file selection
   const handleBackToFileInput = useCallback(() => {
-    setMode('file')
+    setMode('continuous')
     setVideos({})
     setVideoGroups([])
     setCurrentTime(0)
@@ -289,22 +289,22 @@ function App() {
     <div className="container">
       <div className="header">
         <h1>Tesla Video Viewer</h1>
-        <p>Multi-camera synchronized playback for Tesla dashcam recordings</p>
+        <p>Multi-camera synchronized playback for Tesla dashcam recordings - Select a folder for continuous playback</p>
       </div>
 
       <div className="input-section">
         <div className="input-tabs">
           <button 
-            className={`tab-button ${mode === 'file' ? 'active' : ''}`}
-            onClick={() => setMode('file')}
-          >
-            Single Group
-          </button>
-          <button 
             className={`tab-button ${mode === 'continuous' ? 'active' : ''}`}
             onClick={() => setMode('continuous')}
           >
-            Continuous Playback
+            Select a Folder
+          </button>
+          <button 
+            className={`tab-button ${mode === 'file' ? 'active' : ''}`}
+            onClick={() => setMode('file')}
+          >
+            Select Individual Files
           </button>
         </div>
 
@@ -331,7 +331,7 @@ function App() {
         <div className="no-files">
           <h3>No video files loaded</h3>
           <p>
-            Select Tesla video files with the naming format:<br />
+            Select individual Tesla video files with the naming format:<br />
             <code>YYYY-MM-DD_HH-MM-SS-{'{camera_type}'}.mp4</code><br />
             Supported cameras: front, back, left_repeater, right_repeater
           </p>
@@ -344,7 +344,7 @@ function App() {
           <p>
             Select a folder containing Tesla video files with the naming format:<br />
             <code>YYYY-MM-DD_HH-MM-SS-{'{camera_type}'}.mp4</code><br />
-            The app will scan all subfolders and organize videos by timestamp for continuous playback.
+            The app will scan all subfolders and organize videos by timestamp for folder playback.
           </p>
         </div>
       )}
