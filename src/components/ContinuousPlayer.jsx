@@ -13,6 +13,8 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   const [isAutoAdvancing, setIsAutoAdvancing] = useState(false)
   const [urlsReady, setUrlsReady] = useState(false) // Track when URLs are ready
   const [loadingProgress, setLoadingProgress] = useState({ loaded: 0, total: 0 })
+  const [nextGroupPreloaded, setNextGroupPreloaded] = useState(false) // Track if next group is preloaded
+  const [transitioning, setTransitioning] = useState(false) // Track transition state
   
   const videoRefs = useRef({})
   const syncTimeoutRef = useRef(null)
@@ -26,6 +28,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   const loadingQueueRef = useRef([]) // Queue of videos to load
   const isLoadingRef = useRef(false) // Track if loading is in progress
   const initializedRef = useRef(false) // Track if initialization has happened
+  const preloadTimeoutRef = useRef(null) // Track preload timeout
 
   // Camera configuration
   const cameras = useMemo(() => ({
@@ -105,7 +108,61 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       isLoadingRef.current = false
     }
   }, []) // Remove loadingProgress dependency
-  
+
+  // Preload next group function
+  const preloadNextGroup = useCallback(async () => {
+    const nextIndex = currentGroupIndex + 1
+    if (nextIndex >= videoGroups.length) {
+      setNextGroupPreloaded(true)
+      return
+    }
+
+    const nextGroup = videoGroups[nextIndex]
+    const preloadPromises = []
+
+    Object.entries(nextGroup.videos).forEach(([cameraType, videoData]) => {
+      const groupKey = `${nextIndex}-${cameraType}`
+      
+      // Only preload if not already loaded
+      if (!videoUrlsRef.current[groupKey] && videoData.file) {
+        const promise = new Promise((resolve, reject) => {
+          try {
+            fileRefsRef.current[groupKey] = videoData.file
+            
+            const reader = new FileReader()
+            reader.onload = () => {
+              try {
+                const blob = new Blob([reader.result], { type: videoData.file.type })
+                blobRefsRef.current[groupKey] = blob
+                videoUrlsRef.current[groupKey] = URL.createObjectURL(blob)
+                resolve()
+              } catch (error) {
+                reject(error)
+              }
+            }
+            reader.onerror = () => reject(reader.error)
+            reader.readAsArrayBuffer(videoData.file)
+          } catch (error) {
+            reject(error)
+          }
+        })
+        preloadPromises.push(promise)
+      }
+    })
+
+    if (preloadPromises.length > 0) {
+      try {
+        await Promise.all(preloadPromises)
+        setNextGroupPreloaded(true)
+      } catch (error) {
+        // Handle preload errors silently
+        setNextGroupPreloaded(true)
+      }
+    } else {
+      setNextGroupPreloaded(true)
+    }
+  }, [currentGroupIndex, videoGroups])
+
   // Initialize loading queue and start progressive loading
   useEffect(() => {
     if (initializedRef.current) {
@@ -118,6 +175,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     initializedRef.current = true
     setUrlsReady(false)
     setLoadingProgress({ loaded: 0, total: 0 })
+    setNextGroupPreloaded(false)
     
     // Clear existing URLs for first group to ensure proper loading
     if (videoGroups.length > 0) {
@@ -130,27 +188,26 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       })
     }
     
-    // Build loading queue
+    // Build loading queue for current group only
     const queue = []
-    videoGroups.forEach((group, groupIndex) => {
+    const currentGroup = videoGroups[currentGroupIndex]
+    
+    if (currentGroup) {
       // Sort cameras to prioritize front camera first
-      const sortedCameras = Object.entries(group.videos).sort(([a], [b]) => {
+      const sortedCameras = Object.entries(currentGroup.videos).sort(([a], [b]) => {
         if (a === 'front') return -1
         if (b === 'front') return 1
         return 0
       })
       
       sortedCameras.forEach(([cameraType, videoData]) => {
-        const groupKey = `${groupIndex}-${cameraType}`
+        const groupKey = `${currentGroupIndex}-${cameraType}`
         
-        // Always add first group to queue, check others
-        if (groupIndex === 0) {
-          queue.push({ groupKey, videoData })
-        } else if (!videoUrlsRef.current[groupKey]) {
+        if (!videoUrlsRef.current[groupKey]) {
           queue.push({ groupKey, videoData })
         }
       })
-    })
+    }
     
     loadingQueueRef.current = queue
     setLoadingProgress({ loaded: 0, total: queue.length })
@@ -164,7 +221,15 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     } else {
       setUrlsReady(true)
     }
-  }, [videoGroups]) // Remove loadNextBatch dependency
+
+    // Start preloading next group after a delay
+    if (preloadTimeoutRef.current) {
+      clearTimeout(preloadTimeoutRef.current)
+    }
+    preloadTimeoutRef.current = setTimeout(() => {
+      preloadNextGroup()
+    }, 2000) // Start preloading after 2 seconds
+  }, [videoGroups, currentGroupIndex, loadNextBatch, preloadNextGroup])
   
   // Get current videos with URLs
   const currentVideos = useMemo(() => {
@@ -200,7 +265,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     return videos
   }, [currentGroup, currentGroupIndex, urlsReady]) // Add urlsReady dependency
 
-  // Handle group change
+  // Handle group change with smooth transition
   const changeGroup = useCallback((newIndex) => {
     if (newIndex >= 0 && newIndex < videoGroups.length) {
       // Clear any pending timeouts
@@ -209,73 +274,146 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         autoAdvanceTimeoutRef.current = null
       }
       
+      setTransitioning(true)
+      
       // Reset state for new group
       setCurrentGroupIndex(newIndex)
       setCurrentTime(0)
       setDuration(0)
       setVideosLoaded(0) // Reset loaded count for new group
       setUrlsReady(false) // Reset URLs ready state
+      setNextGroupPreloaded(false) // Reset preload state
       initializedRef.current = false // Reset initialization flag
       endedVideosRef.current.clear()
       masterVideoRef.current = null
+      
+      // Check if the new group is already preloaded
+      const newGroup = videoGroups[newIndex]
+      if (newGroup) {
+        const allPreloaded = Object.keys(newGroup.videos).every(cameraType => {
+          const groupKey = `${newIndex}-${cameraType}`
+          return videoUrlsRef.current[groupKey]
+        })
+        
+        if (allPreloaded) {
+          setUrlsReady(true)
+          setNextGroupPreloaded(true)
+        }
+      }
+      
+      // Start preloading next group
+      if (preloadTimeoutRef.current) {
+        clearTimeout(preloadTimeoutRef.current)
+      }
+      preloadTimeoutRef.current = setTimeout(() => {
+        preloadNextGroup()
+      }, 1000)
+      
+      setTransitioning(false)
     }
-  }, [videoGroups, currentGroupIndex])
+  }, [videoGroups, currentGroupIndex, preloadNextGroup])
 
   // Auto-advance to next group when current group ends
   const handleGroupEnded = useCallback(() => {
     if (currentGroupIndex < videoGroups.length - 1) {
       const nextIndex = currentGroupIndex + 1
-      changeGroup(nextIndex)
       
-      // Wait for videos to be ready before auto-playing
-      const checkVideosReady = () => {
-        const videoElements = document.querySelectorAll('video')
+      // If next group is preloaded, transition immediately
+      if (nextGroupPreloaded) {
+        changeGroup(nextIndex)
         
-        if (videoElements.length > 0) {
-          // Check if videos are ready to play
-          const readyVideos = Array.from(videoElements).filter(video => 
-            video.readyState >= 2 // HAVE_CURRENT_DATA
-          )
+        // Wait for videos to be ready before auto-playing
+        const checkVideosReady = () => {
+          const videoElements = document.querySelectorAll('video')
           
-          if (readyVideos.length === videoElements.length) {
-            setIsPlaying(true)
-            endedVideosRef.current.clear()
-            masterVideoRef.current = null
+          if (videoElements.length > 0) {
+            // Check if videos are ready to play
+            const readyVideos = Array.from(videoElements).filter(video => 
+              video.readyState >= 2 // HAVE_CURRENT_DATA
+            )
             
-            const playPromises = Array.from(videoElements).map((video, index) => {
-              return video.play()
-                .then(() => {
-                  if (!masterVideoRef.current) {
-                    masterVideoRef.current = video
-                  }
-                  return true
-                })
-                .catch(err => {
-                  return false
-                })
-            })
-            
-            Promise.all(playPromises).then(results => {
-              const successCount = results.filter(Boolean).length
-              // Handle success/failure silently
-            })
+            if (readyVideos.length === videoElements.length) {
+              setIsPlaying(true)
+              endedVideosRef.current.clear()
+              masterVideoRef.current = null
+              
+              const playPromises = Array.from(videoElements).map((video, index) => {
+                return video.play()
+                  .then(() => {
+                    if (!masterVideoRef.current) {
+                      masterVideoRef.current = video
+                    }
+                    return true
+                  })
+                  .catch(err => {
+                    return false
+                  })
+              })
+              
+              Promise.all(playPromises).then(results => {
+                const successCount = results.filter(Boolean).length
+                // Handle success/failure silently
+              })
+            } else {
+              // Try again in 200ms (faster retry for preloaded videos)
+              setTimeout(checkVideosReady, 200)
+            }
           } else {
-            // Try again in 500ms
+            // Try again in 200ms
+            setTimeout(checkVideosReady, 200)
+          }
+        }
+        
+        // Start checking after a short delay
+        setTimeout(checkVideosReady, 500)
+      } else {
+        // Fallback: if not preloaded, use original logic
+        changeGroup(nextIndex)
+        
+        const checkVideosReady = () => {
+          const videoElements = document.querySelectorAll('video')
+          
+          if (videoElements.length > 0) {
+            const readyVideos = Array.from(videoElements).filter(video => 
+              video.readyState >= 2
+            )
+            
+            if (readyVideos.length === videoElements.length) {
+              setIsPlaying(true)
+              endedVideosRef.current.clear()
+              masterVideoRef.current = null
+              
+              const playPromises = Array.from(videoElements).map((video, index) => {
+                return video.play()
+                  .then(() => {
+                    if (!masterVideoRef.current) {
+                      masterVideoRef.current = video
+                    }
+                    return true
+                  })
+                  .catch(err => {
+                    return false
+                  })
+              })
+              
+              Promise.all(playPromises).then(results => {
+                const successCount = results.filter(Boolean).length
+              })
+            } else {
+              setTimeout(checkVideosReady, 500)
+            }
+          } else {
             setTimeout(checkVideosReady, 500)
           }
-        } else {
-          // Try again in 500ms
-          setTimeout(checkVideosReady, 500)
         }
+        
+        setTimeout(checkVideosReady, 1000)
       }
-      
-      // Start checking after a short delay
-      setTimeout(checkVideosReady, 1000)
     } else {
       // Reached the end of all groups
       setIsPlaying(false)
     }
-  }, [currentGroupIndex, videoGroups.length, changeGroup])
+  }, [currentGroupIndex, videoGroups.length, changeGroup, nextGroupPreloaded])
 
   // Synchronize all videos
   const syncVideos = useCallback((time) => {
@@ -417,10 +555,12 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       // Auto-advance to next group after a short delay
       if (currentGroupIndex < videoGroups.length - 1) {
         setIsAutoAdvancing(true)
+        // Shorter delay if next group is preloaded
+        const delay = nextGroupPreloaded ? 300 : 1000
         autoAdvanceTimeoutRef.current = setTimeout(() => {
           setIsAutoAdvancing(false)
           handleGroupEnded()
-        }, 1000) // 1 second delay between groups
+        }, delay)
       } else {
         setIsPlaying(false)
         endedVideosRef.current.clear()
@@ -524,6 +664,9 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       if (autoAdvanceTimeoutRef.current) {
         clearTimeout(autoAdvanceTimeoutRef.current)
       }
+      if (preloadTimeoutRef.current) {
+        clearTimeout(preloadTimeoutRef.current)
+      }
     }
   }, [])
 
@@ -571,15 +714,16 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         <p>Playing {videoGroups.length} video groups in sequence</p>
         {isAutoAdvancing && (
           <div style={{ 
-            background: 'rgba(255, 107, 107, 0.1)', 
-            border: '1px solid rgba(255, 107, 107, 0.3)',
-            color: '#ff6b6b',
+            background: nextGroupPreloaded ? 'rgba(76, 205, 196, 0.1)' : 'rgba(255, 107, 107, 0.1)', 
+            border: nextGroupPreloaded ? '1px solid rgba(76, 205, 196, 0.3)' : '1px solid rgba(255, 107, 107, 0.3)',
+            color: nextGroupPreloaded ? '#4ecdc4' : '#ff6b6b',
             padding: '10px',
             borderRadius: '6px',
             marginTop: '10px',
             fontWeight: '600'
           }}>
-            ⏭️ Auto-advancing to next group...
+            {nextGroupPreloaded ? '⚡' : '⏭️'} Auto-advancing to next group...
+            {nextGroupPreloaded && <span style={{ marginLeft: '10px', fontSize: '14px' }}>(Preloaded - Fast transition)</span>}
           </div>
         )}
         <div className="group-navigation">
@@ -595,6 +739,16 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             {isAutoAdvancing && (
               <span style={{ marginLeft: '10px', color: '#ff6b6b' }}>
                 Auto-advancing...
+              </span>
+            )}
+            {nextGroupPreloaded && currentGroupIndex < videoGroups.length - 1 && (
+              <span style={{ marginLeft: '10px', color: '#4ecdc4' }}>
+                ✓ Next group preloaded
+              </span>
+            )}
+            {!nextGroupPreloaded && currentGroupIndex < videoGroups.length - 1 && (
+              <span style={{ marginLeft: '10px', color: '#ffa726' }}>
+                ⏳ Preloading next group...
               </span>
             )}
             <br />
@@ -627,6 +781,38 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
 
       {hasVideos && (urlsReady || videosLoaded > 0) && (
         <>
+          {transitioning && (
+            <div 
+              className="transition-overlay"
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.3)',
+                zIndex: 1000,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none'
+              }}
+            >
+              <div 
+                className="transition-message"
+                style={{
+                  background: 'rgba(0, 0, 0, 0.8)',
+                  color: 'white',
+                  padding: '20px 40px',
+                  borderRadius: '10px',
+                  fontSize: '18px',
+                  fontWeight: '600'
+                }}
+              >
+                ⏳ Loading next group...
+              </div>
+            </div>
+          )}
           <div className="camera-grid">
             {Object.keys(cameras).map(cameraType => {
               const video = currentVideos[cameraType]
