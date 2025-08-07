@@ -23,10 +23,10 @@ function App() {
 
   // Camera configuration
   const cameras = useMemo(() => ({
-    front: { name: 'Front Camera', color: '#00d4ff' },
-    back: { name: 'Back Camera', color: '#ff6b6b' },
-    left_repeater: { name: 'Left Camera', color: '#4ecdc4' },
-    right_repeater: { name: 'Right Camera', color: '#45b7d1' }
+    front: { name: 'Front', color: '#00d4ff' },
+    back: { name: 'Back', color: '#ff6b6b' },
+    left_repeater: { name: 'Left', color: '#4ecdc4' },
+    right_repeater: { name: 'Right', color: '#45b7d1' }
   }), [])
 
   // Handle file selection (single group mode)

@@ -43,6 +43,54 @@ function VideoControls({
 
   return (
     <div>
+      <div className="playback-controls">
+        <button
+          className="control-button"
+          onClick={onPlayPause}
+        >
+          {isPlaying ? '⏸️ Pause' : '▶️ Play'}
+        </button>
+        
+        <button
+          className="control-button"
+          onClick={() => onSeek(currentTime - 10)}
+          disabled={currentTime <= 0}
+        >
+          ⏪ -10s
+        </button>
+
+        <button
+          className="control-button"
+          onClick={() => onSeek(currentTime + 10)}
+          disabled={currentTime >= duration}
+        >
+          +10s ⏩
+        </button>
+
+        <button
+          className="control-button"
+          onClick={() => onSeek(0)}
+          disabled={currentTime <= 0}
+        >
+          ⏮️ Start
+        </button>
+
+        <button
+          className="control-button"
+          onClick={() => onSeek(duration)}
+          disabled={currentTime >= duration}
+        >
+          End ⏭️
+        </button>
+      </div>
+
+      <div className="progress-bar" onClick={handleProgressClick}>
+        <div 
+          className="progress-fill" 
+          style={{ width: `${progressPercentage}%` }}
+        />
+      </div>
+
       <div className="controls-grid">
         <div className="control-group">
           <label>Camera Selection</label>
@@ -89,56 +137,6 @@ function VideoControls({
             {formatTime(currentTime)} / {formatTime(duration)}
           </div>
         </div>
-      </div>
-
-      <div className="progress-bar" onClick={handleProgressClick}>
-        <div 
-          className="progress-fill" 
-          style={{ width: `${progressPercentage}%` }}
-        />
-      </div>
-
-      <div className="playback-controls">
-        <button
-          className="control-button"
-          onClick={onPlayPause}
-        >
-          {isPlaying ? '⏸️ Pause' : '▶️ Play'}
-        </button>
-        
-
-
-        <button
-          className="control-button"
-          onClick={() => onSeek(currentTime - 10)}
-          disabled={currentTime <= 0}
-        >
-          ⏪ -10s
-        </button>
-
-        <button
-          className="control-button"
-          onClick={() => onSeek(currentTime + 10)}
-          disabled={currentTime >= duration}
-        >
-          +10s ⏩
-        </button>
-
-        <button
-          className="control-button"
-          onClick={() => onSeek(0)}
-          disabled={currentTime <= 0}
-        >
-          ⏮️ Start
-        </button>
-
-        <button
-          className="control-button"
-          onClick={() => onSeek(duration)}
-          disabled={currentTime >= duration}
-        >
-          End ⏭️
-        </button>
       </div>
     </div>
   )

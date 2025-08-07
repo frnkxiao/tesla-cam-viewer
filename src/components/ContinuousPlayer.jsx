@@ -33,10 +33,10 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
 
   // Camera configuration
   const cameras = useMemo(() => ({
-    front: { name: 'Front Camera', color: '#00d4ff' },
-    back: { name: 'Back Camera', color: '#ff6b6b' },
-    left_repeater: { name: 'Left Camera', color: '#4ecdc4' },
-    right_repeater: { name: 'Right Camera', color: '#45b7d1' }
+    front: { name: 'Front', color: '#00d4ff' },
+    back: { name: 'Back', color: '#ff6b6b' },
+    left_repeater: { name: 'Left', color: '#4ecdc4' },
+    right_repeater: { name: 'Right', color: '#45b7d1' }
   }), [])
 
   // Get current video group
@@ -116,16 +116,13 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   // Preload next group function
   const preloadNextGroup = useCallback(async () => {
     const nextIndex = currentGroupIndex + 1
-    console.log('preloadNextGroup called for nextIndex:', nextIndex)
     
     if (nextIndex >= videoGroups.length) {
-      console.log('No next group to preload')
       setNextGroupPreloaded(true)
       return
     }
 
     const nextGroup = videoGroups[nextIndex]
-    console.log('Preloading group:', nextIndex, 'with', Object.keys(nextGroup.videos).length, 'videos')
     
     const preloadPromises = []
 
@@ -134,7 +131,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       
       // Only preload if not already loaded
       if (!videoUrlsRef.current[groupKey] && videoData.file) {
-        console.log('Preloading video for', groupKey)
         const promise = new Promise((resolve, reject) => {
           try {
             fileRefsRef.current[groupKey] = videoData.file
@@ -142,7 +138,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             // Create blob URL directly from the file
             const url = URL.createObjectURL(videoData.file)
             videoUrlsRef.current[groupKey] = url
-            console.log('Preloaded URL for', groupKey, ':', url)
             resolve()
           } catch (error) {
             console.error('Failed to preload', groupKey, ':', error)
@@ -150,15 +145,12 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
           }
         })
         preloadPromises.push(promise)
-      } else {
-        console.log('Video already preloaded for', groupKey)
       }
     })
 
     if (preloadPromises.length > 0) {
       try {
         await Promise.all(preloadPromises)
-        console.log('All preload promises completed successfully')
         setNextGroupPreloaded(true)
       } catch (error) {
         console.error('Preload error:', error)
@@ -166,16 +158,13 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         setNextGroupPreloaded(true)
       }
     } else {
-      console.log('No videos to preload, all already loaded')
       setNextGroupPreloaded(true)
     }
   }, [currentGroupIndex, videoGroups])
 
   // Initialize loading queue and start progressive loading
   useEffect(() => {
-    console.log('Initialization effect running for group', currentGroupIndex)
     if (initializedRef.current) {
-      console.log('Already initialized, skipping')
       return
     }
     
@@ -228,9 +217,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
     if (preloadTimeoutRef.current) {
       clearTimeout(preloadTimeoutRef.current)
     }
-    console.log('Setting preload timeout for group', currentGroupIndex)
     preloadTimeoutRef.current = setTimeout(() => {
-      console.log('Preload timeout triggered for group', currentGroupIndex)
       preloadNextGroup()
     }, 2000) // Start preloading after 2 seconds
   }, [videoGroups, currentGroupIndex, loadNextBatch, preloadNextGroup])
@@ -264,7 +251,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
           ...videoData,
           url: url
         }
-        console.log('currentVideos: Using URL for', cameraType, ':', url)
       } else {
         console.warn('currentVideos: No URL available for', cameraType)
       }
@@ -275,7 +261,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
 
   // Handle group change with smooth transition
   const changeGroup = useCallback((newIndex) => {
-    console.log('changeGroup called with newIndex:', newIndex, 'currentIndex:', currentGroupIndex)
     if (newIndex >= 0 && newIndex < videoGroups.length) {
       // Clear any pending timeouts
       if (autoAdvanceTimeoutRef.current) {
@@ -309,7 +294,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
                 const url = URL.createObjectURL(file)
                 videoUrlsRef.current[groupKey] = url
                 fileRefsRef.current[groupKey] = file
-                console.log('Created URL for', groupKey, ':', url)
               } catch (error) {
                 console.warn('Failed to create blob URL for camera:', cameraType, error)
               }
@@ -321,14 +305,10 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
         const allPreloaded = Object.keys(newGroup.videos).every(cameraType => {
           const groupKey = `${newIndex}-${cameraType}`
           const hasUrl = videoUrlsRef.current[groupKey]
-          console.log('Checking preload for', groupKey, ':', hasUrl ? 'YES' : 'NO')
           return hasUrl
         })
         
-        console.log('Group', newIndex, 'preload status:', allPreloaded ? 'fully preloaded' : 'not preloaded')
-        
         if (allPreloaded) {
-          console.log('Group is preloaded, setting URLs ready')
           setUrlsReady(true)
           setNextGroupPreloaded(true)
           // Hide transition overlay after a short delay to show smooth transition
@@ -336,14 +316,12 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
             setTransitioning(false)
           }, 200) // Reduced from 500ms
         } else {
-          console.log('Group is not preloaded, will load videos')
           // Hide transition overlay after videos are loaded
           setTimeout(() => {
             setTransitioning(false)
           }, 300) // Reduced from 1000ms
         }
       } else {
-        console.log('No group found for index', newIndex)
         // Hide transition overlay if no group found
         setTimeout(() => {
           setTransitioning(false)
@@ -354,9 +332,7 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
       if (preloadTimeoutRef.current) {
         clearTimeout(preloadTimeoutRef.current)
       }
-      console.log('Setting preload timeout in changeGroup for next group')
       preloadTimeoutRef.current = setTimeout(() => {
-        console.log('Preload timeout triggered in changeGroup')
         preloadNextGroup()
       }, 1000)
     }
@@ -699,8 +675,6 @@ function ContinuousPlayer({ videoGroups, onBackToFileInput }) {
   // Cleanup on unmount - disabled for now to prevent premature URL revocation
   useEffect(() => {
     return () => {
-      console.log('Component unmounting - skipping URL cleanup to prevent errors')
-      
       // Only clean up timeouts, not URLs
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current)
