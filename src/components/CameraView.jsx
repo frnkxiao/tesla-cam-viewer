@@ -9,7 +9,9 @@ const CameraView = forwardRef(({
   currentTime,
   videoRef, 
   onTimeUpdate, 
-  onLoadedMetadata 
+  onLoadedMetadata,
+  onVideoEnded,
+  onVideoError
 }, ref) => {
   const videoElementRef = useRef(null)
 
@@ -19,7 +21,6 @@ const CameraView = forwardRef(({
       const video = videoElementRef.current
       // Only restore if the video is significantly out of sync
       if (Math.abs(video.currentTime - currentTime) > 0.5) {
-        console.log(`Restoring time for ${cameraType}:`, currentTime)
         video.currentTime = currentTime
       }
     }
@@ -34,13 +35,6 @@ const CameraView = forwardRef(({
   const handleLoadedMetadata = useCallback(() => {
     if (videoElementRef.current) {
       const video = videoElementRef.current
-      console.log(`Video metadata loaded for ${cameraType}:`, {
-        duration: video.duration,
-        videoWidth: video.videoWidth,
-        videoHeight: video.videoHeight,
-        width: video.width,
-        height: video.height
-      })
       onLoadedMetadata(video.duration)
     }
   }, [onLoadedMetadata, cameraType])
@@ -63,12 +57,20 @@ const CameraView = forwardRef(({
   // }, [cameraType])
 
   const handleLoadStart = useCallback(() => {
-    console.log('Video load started for camera:', cameraType)
+    // Handle load start silently
   }, [cameraType])
 
   const handleError = useCallback((e) => {
-    console.log('Video error for camera:', cameraType, e)
-  }, [cameraType])
+    if (onVideoError && videoElementRef.current) {
+      onVideoError(videoElementRef.current)
+    }
+  }, [cameraType, onVideoError])
+
+  const handleEnded = useCallback(() => {
+    if (videoElementRef.current) {
+      onVideoEnded(videoElementRef.current)
+    }
+  }, [cameraType, onVideoEnded])
 
   if (!video) {
     return null
@@ -94,7 +96,6 @@ const CameraView = forwardRef(({
           ref={(element) => {
             if (element && element !== videoElementRef.current) {
               videoElementRef.current = element
-              console.log('Video element ref set for camera:', cameraType, element)
               videoRef(element)
             }
           }}
@@ -103,6 +104,7 @@ const CameraView = forwardRef(({
           onLoadedMetadata={handleLoadedMetadata}
           onPlay={handlePlay}
           onPause={handlePause}
+          onEnded={handleEnded}
           // Removed onCanPlay to prevent constant re-rendering
           onError={handleError}
           onLoadStart={handleLoadStart}

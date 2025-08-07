@@ -2,19 +2,24 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import CameraView from './components/CameraView'
 import VideoControls from './components/VideoControls'
 import FileInput from './components/FileInput'
+import FolderInput from './components/FolderInput'
+import ContinuousPlayer from './components/ContinuousPlayer'
 
 function App() {
   const [videos, setVideos] = useState({})
+  const [videoGroups, setVideoGroups] = useState([])
   const [selectedCameras, setSelectedCameras] = useState(['front', 'back', 'left_repeater', 'right_repeater'])
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [isLoading, setIsLoading] = useState(false)
   const [videosLoaded, setVideosLoaded] = useState(0)
+  const [mode, setMode] = useState('file') // 'file' or 'continuous'
   const videoRefs = useRef({})
   const syncTimeoutRef = useRef(null)
   const lastTimeUpdateRef = useRef(0)
   const masterVideoRef = useRef(null)
+  const endedVideosRef = useRef(new Set())
 
   // Camera configuration
   const cameras = useMemo(() => ({
@@ -24,15 +29,13 @@ function App() {
     right_repeater: { name: 'Right Camera', color: '#45b7d1' }
   }), [])
 
-  // Handle file selection
+  // Handle file selection (single group mode)
   const handleFilesSelected = useCallback((files) => {
     setIsLoading(true)
     setVideosLoaded(0) // Reset loaded count
     
     const newVideos = {}
     const fileArray = Array.from(files)
-    
-    console.log('Processing files:', fileArray.map(f => f.name))
     
     // Group files by timestamp
     const fileGroups = {}
@@ -45,19 +48,13 @@ function App() {
         const timestamp = match[1]
         const cameraType = match[2]
         
-        console.log('Matched file:', fileName, 'timestamp:', timestamp, 'camera:', cameraType)
-        
         if (!fileGroups[timestamp]) {
           fileGroups[timestamp] = {}
         }
         
         fileGroups[timestamp][cameraType] = file
-      } else {
-        console.log('No match for file:', fileName)
       }
     })
-
-    console.log('File groups:', fileGroups)
 
     // Use the first timestamp group found
     const firstTimestamp = Object.keys(fileGroups)[0]
@@ -71,32 +68,35 @@ function App() {
             url: URL.createObjectURL(group[cameraType]),
             timestamp: firstTimestamp
           }
-          console.log('Added video for camera:', cameraType)
         }
       })
     }
-
-    console.log('Final videos object:', newVideos)
     
     // Test if blob URLs are valid
     Object.entries(newVideos).forEach(([cameraType, video]) => {
-      console.log(`Testing blob URL for ${cameraType}:`, video.url)
       fetch(video.url)
         .then(response => {
-          console.log(`Blob URL ${cameraType} response:`, response.status, response.statusText)
           return response.blob()
         })
         .then(blob => {
-          console.log(`Blob ${cameraType} size:`, blob.size, 'type:', blob.type)
+          // Handle success silently
         })
         .catch(err => {
-          console.log(`Blob URL ${cameraType} error:`, err)
+          // Handle error silently
         })
     })
     
     setVideos(newVideos)
+    setMode('file')
     setIsLoading(false)
   }, [cameras])
+
+  // Handle folder selection (continuous mode)
+  const handleVideosOrganized = useCallback((groups) => {
+    setVideoGroups(groups)
+    setMode('continuous')
+    setIsLoading(false)
+  }, [])
 
   // Synchronize all videos
   const syncVideos = useCallback((time) => {
@@ -109,51 +109,40 @@ function App() {
 
   // Handle play/pause
   const handlePlayPause = useCallback(() => {
-    console.log('=== SYNCHRONIZED PLAY/PAUSE ===')
-    console.log('Play/Pause clicked, isPlaying:', isPlaying)
-    
     // Get all video elements directly from DOM since refs might not be working
     const videoElements = document.querySelectorAll('video')
-    console.log('Found video elements:', videoElements.length)
     
     if (isPlaying) {
-      console.log('Pausing all videos...')
       videoElements.forEach((video, index) => {
-        console.log(`Pausing video ${index}:`, video.src)
         video.pause()
       })
       setIsPlaying(false)
     } else {
-      console.log('Starting synchronized playback...')
-      
       if (videoElements.length > 0) {
+        // Clear ended videos set when starting playback
+        endedVideosRef.current.clear()
+        
         // Use the stored current time or get from first video
         const targetTime = currentTime > 0 ? currentTime : (videoElements[0].currentTime || 0)
-        console.log('Starting all videos from time:', targetTime)
         
         // Set all videos to the same time first
         videoElements.forEach((video, index) => {
           if (Math.abs(video.currentTime - targetTime) > 0.1) {
             video.currentTime = targetTime
-            console.log(`Set video ${index} to time:`, targetTime)
           }
         })
         
         // Try to play all videos simultaneously
         const playPromises = Array.from(videoElements).map((video, index) => {
-          console.log(`Attempting to play video ${index}:`, video.src)
           return video.play()
             .then(() => {
-              console.log(`✅ Video ${index} started playing successfully`)
               // Set the first successfully playing video as master
               if (!masterVideoRef.current) {
                 masterVideoRef.current = video
-                console.log(`Set video ${index} as master for time tracking`)
               }
               return true
             })
             .catch(err => {
-              console.log(`❌ Video ${index} failed to play:`, err.name, err.message)
               return false
             })
         })
@@ -161,37 +150,23 @@ function App() {
         // Wait for all play attempts to complete
         Promise.all(playPromises).then(results => {
           const successCount = results.filter(Boolean).length
-          console.log(`Playback result: ${successCount}/${videoElements.length} videos playing`)
           
           if (successCount > 0) {
             setIsPlaying(true)
-            console.log('✅ Synchronized playback started!')
-            
-            // Check actual video states after a short delay
-            setTimeout(() => {
-              const actualPlayingCount = Array.from(videoElements).filter(video => !video.paused).length
-              console.log(`Actual video states: ${actualPlayingCount}/${videoElements.length} videos are playing`)
-            }, 500)
-          } else {
-            console.log('❌ No videos could be played')
           }
         })
-      } else {
-        console.log('No video elements found in DOM!')
       }
     }
-  }, [isPlaying])
+  }, [isPlaying, currentTime])
 
   // Handle seek
   const handleSeek = useCallback((time) => {
     const clampedTime = Math.max(0, Math.min(time, duration))
-    console.log('Seeking all videos to time:', clampedTime)
     
     // Get all video elements directly from DOM
     const videoElements = document.querySelectorAll('video')
     videoElements.forEach((video, index) => {
       video.currentTime = clampedTime
-      console.log(`Set video ${index} to time:`, clampedTime)
     })
     setCurrentTime(clampedTime)
   }, [duration])
@@ -210,13 +185,11 @@ function App() {
     const currentVideo = Array.from(videoElements).find(video => Math.abs(video.currentTime - time) < 0.01)
     
     if (masterVideoRef.current && currentVideo !== masterVideoRef.current) {
-      console.log('Ignoring time update from non-master video:', time)
       return
     }
     
     // Only update if the time is reasonable (not stuck at very low values)
     if (time < 0.01 && currentTime > 0.1) {
-      console.log('Ignoring suspicious time update:', time, 'current time:', currentTime)
       return
     }
     
@@ -234,7 +207,6 @@ function App() {
       if (syncTime > 0.01) {
         videoElements.forEach((video, index) => {
           if (video !== masterVideoRef.current && Math.abs(video.currentTime - syncTime) > 0.2) {
-            console.log(`Syncing video ${index} from ${video.currentTime} to ${syncTime}`)
             video.currentTime = syncTime
           }
         })
@@ -244,9 +216,21 @@ function App() {
 
   // Handle video loaded metadata
   const handleLoadedMetadata = useCallback((duration) => {
-    console.log('Video loaded with duration:', duration)
     setDuration(duration)
     setVideosLoaded(prev => prev + 1)
+  }, [])
+
+  // Handle video ended
+  const handleVideoEnded = useCallback((videoElement) => {
+    endedVideosRef.current.add(videoElement)
+    
+    // Check if all videos have ended
+    const videoElements = document.querySelectorAll('video')
+    if (endedVideosRef.current.size === videoElements.length) {
+      setIsPlaying(false)
+      endedVideosRef.current.clear()
+      masterVideoRef.current = null
+    }
   }, [])
 
   // Toggle camera visibility
@@ -273,6 +257,33 @@ function App() {
   }, [videos])
 
   const hasVideos = Object.keys(videos).length > 0
+  const hasVideoGroups = videoGroups.length > 0
+
+  // Handle back to file selection
+  const handleBackToFileInput = useCallback(() => {
+    setMode('file')
+    setVideos({})
+    setVideoGroups([])
+    setCurrentTime(0)
+    setDuration(0)
+    setIsPlaying(false)
+    // Clean up blob URLs
+    Object.values(videos).forEach(video => {
+      if (video.url) {
+        URL.revokeObjectURL(video.url)
+      }
+    })
+  }, [videos])
+
+  // Render continuous player mode
+  if (mode === 'continuous' && hasVideoGroups) {
+    return (
+      <ContinuousPlayer 
+        videoGroups={videoGroups}
+        onBackToFileInput={handleBackToFileInput}
+      />
+    )
+  }
 
   return (
     <div className="container">
@@ -281,8 +292,33 @@ function App() {
         <p>Multi-camera synchronized playback for Tesla dashcam recordings</p>
       </div>
 
-      <div className="file-input-section">
-        <FileInput onFilesSelected={handleFilesSelected} />
+      <div className="input-section">
+        <div className="input-tabs">
+          <button 
+            className={`tab-button ${mode === 'file' ? 'active' : ''}`}
+            onClick={() => setMode('file')}
+          >
+            Single Group
+          </button>
+          <button 
+            className={`tab-button ${mode === 'continuous' ? 'active' : ''}`}
+            onClick={() => setMode('continuous')}
+          >
+            Continuous Playback
+          </button>
+        </div>
+
+        {mode === 'file' && (
+          <div className="file-input-section">
+            <FileInput onFilesSelected={handleFilesSelected} />
+          </div>
+        )}
+
+        {mode === 'continuous' && (
+          <div className="folder-input-section">
+            <FolderInput onVideosOrganized={handleVideosOrganized} />
+          </div>
+        )}
       </div>
 
       {isLoading && (
@@ -291,7 +327,7 @@ function App() {
         </div>
       )}
 
-      {!hasVideos && !isLoading && (
+      {mode === 'file' && !hasVideos && !isLoading && (
         <div className="no-files">
           <h3>No video files loaded</h3>
           <p>
@@ -302,7 +338,18 @@ function App() {
         </div>
       )}
 
-      {hasVideos && (
+      {mode === 'continuous' && !hasVideoGroups && !isLoading && (
+        <div className="no-files">
+          <h3>No video groups loaded</h3>
+          <p>
+            Select a folder containing Tesla video files with the naming format:<br />
+            <code>YYYY-MM-DD_HH-MM-SS-{'{camera_type}'}.mp4</code><br />
+            The app will scan all subfolders and organize videos by timestamp for continuous playback.
+          </p>
+        </div>
+      )}
+
+      {mode === 'file' && hasVideos && (
         <>
           <div className="camera-grid">
             {Object.keys(cameras).map(cameraType => (
@@ -316,12 +363,12 @@ function App() {
                 currentTime={currentTime}
                 videoRef={(ref) => {
                   if (ref && ref !== videoRefs.current[cameraType]) {
-                    console.log('Setting video ref in App for camera:', cameraType, ref)
                     videoRefs.current[cameraType] = ref
                   }
                 }}
                 onTimeUpdate={handleTimeUpdate}
                 onLoadedMetadata={handleLoadedMetadata}
+                onVideoEnded={handleVideoEnded}
               />
             ))}
           </div>
